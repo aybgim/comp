@@ -4,6 +4,7 @@ const std = @import("std");
 pub const ParseError = error{
     DanglingArgument,
     InvalidArgument,
+    AmbiguousArgument,
     InvalidValue,
 };
 
@@ -55,23 +56,41 @@ pub fn parse(comptime T: type, args: []const []const u8) ParseResult(T) {
     while (i < args.len) : (i += 1) {
         const arg = args[i];
 
-        // Skip values (if it's not a flag)
-        if (!std.mem.startsWith(u8, arg, "--")) continue;
-
         var found = false;
-        // 2. Iterate over fields to see if this matches any of them
-        inline for (std.meta.fields(T)) |field| {
-            if (std.mem.eql(u8, arg, "--" ++ field.name)) {
-                found = true;
-                if (i + 1 >= args.len) {
-                    return ResultType.withFailure(ParseError.DanglingArgument, arg);
+        // Iterate over fields to see if this matches any of them
+        if (std.mem.startsWith(u8, arg, "--")) {
+            const argName = arg[2..];
+            inline for (std.meta.fields(T)) |field| {
+                if (std.mem.eql(u8, argName, field.name)) {
+                    found = true;
+                    if (i + 1 >= args.len) {
+                        return ResultType.withFailure(ParseError.DanglingArgument, arg);
+                    }
+                    @field(config, field.name) = args[i + 1];
+                    i += 1; // Skip the value in the next iteration
                 }
-                @field(config, field.name) = args[i + 1];
-                i += 1; // Skip the value in the next iteration
+            }
+        } else if (arg.len == 2 and arg[0] == '-') {
+            const argChar = arg[1];
+            var match_count: usize = 0;
+            inline for (std.meta.fields(T)) |field| {
+                if (argChar == field.name[0]) {
+                    match_count += 1;
+                    found = true;
+                    if (i + 1 >= args.len) {
+                        return ResultType.withFailure(ParseError.DanglingArgument, arg);
+                    }
+                    @field(config, field.name) = args[i + 1];
+                }
+            }
+            if (match_count > 1) {
+                return ResultType.withFailure(ParseError.AmbiguousArgument, arg);
+            } else {
+                i += 1;
             }
         }
 
-        // 3. If no field matched this flag, it's an error
+        // If no field matched this flag, it's an error
         if (!found) {
             return ResultType.withFailure(ParseError.InvalidArgument, arg);
         }
@@ -115,7 +134,28 @@ test "dangling argument" {
 
 test "invalid argument" {
     const TestConfig = struct {};
-    const result = parse(TestConfig, &.{"--invalid"});
+    const result = parse(TestConfig, &.{ "--invalid", "value" });
     const expected: ParseErrorContext = ParseErrorContext.init(ParseError.InvalidArgument, "--invalid");
+    try std.testing.expect(std.meta.eql(result.failure, expected));
+}
+
+test "short arg by default" {
+    const TestConfig = struct { host: []const u8 };
+    const result = parse(TestConfig, &.{ "-h", "aybgim.com" });
+    const expected: TestConfig = .{ .host = "aybgim.com" };
+    try std.testing.expect(std.meta.eql(result.success, expected));
+}
+
+test "invalid short arg" {
+    const TestConfig = struct {};
+    const result = parse(TestConfig, &.{ "-i", "value" });
+    const expected: ParseErrorContext = ParseErrorContext.init(ParseError.InvalidArgument, "-i");
+    try std.testing.expect(std.meta.eql(result.failure, expected));
+}
+
+test "short arg collision" {
+    const TestConfig = struct { host: []const u8, home: []const u8 };
+    const result = parse(TestConfig, &.{ "-h", "aybgim.com" });
+    const expected: ParseErrorContext = ParseErrorContext.init(ParseError.AmbiguousArgument, "-h");
     try std.testing.expect(std.meta.eql(result.failure, expected));
 }
