@@ -84,14 +84,14 @@ test "empty config" {
     const result = parse(TestConfig, &.{});
     try std.testing.expect(std.meta.eql(result.success, TestConfig{}));
 }
-//
-// test "string field" {
-//     const TestConfig = struct { host: []const u8 };
-//     const actual = parse(TestConfig, &.{ "--host", "aybgim.com" });
-//     const expected: TestConfig = .{ .host = "aybgim.com" };
-//     try std.testing.expect(std.meta.eql(actual, expected));
-// }
-//
+
+test "string field" {
+    const TestConfig = struct { host: []const u8 };
+    const result = parse(TestConfig, &.{ "--host", "aybgim.com" });
+    const expected: TestConfig = .{ .host = "aybgim.com" };
+    try std.testing.expect(std.meta.eql(result.success, expected));
+}
+
 test "string default" {
     const TestConfig = struct { host: []const u8 = "localhost" };
     const result = parse(TestConfig, &.{});
