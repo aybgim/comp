@@ -53,3 +53,9 @@ test "string default overwritten" {
     const expected: TestConfig = .{ .host = "aybgim.com" };
     try std.testing.expect(std.meta.eql(actual, expected));
 }
+
+test "dangling argument" {
+    const TestConfig = struct { host: []const u8 = "localhost" };
+    const actual = parse(TestConfig, &.{ "--host" });
+    try std.testing.expect(std.meta.eql(actual, TestConfig{}));
+}
