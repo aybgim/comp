@@ -1,7 +1,13 @@
 //! By convention, root.zig is the root source file when making a package.
 const std = @import("std");
 
-pub fn parse(comptime T: type, args: []const []const u8) T {
+pub const CompError = error{
+    DanglingArgument,
+    UnknownFlag,
+    InvalidValue,
+};
+
+pub fn parse(comptime T: type, args: []const []const u8) CompError!T {
     // Initialize the struct with zeroes/empty state
     var config: T = undefined;
 
@@ -18,9 +24,10 @@ pub fn parse(comptime T: type, args: []const []const u8) T {
     inline for (std.meta.fields(T)) |field| {
         for (args, 0..) |arg, i| {
             if (std.mem.eql(u8, arg, "--" ++ field.name)) {
-                if (i + 1 < args.len) {
-                    @field(config, field.name) = args[i + 1];
+                if (i + 1 >= args.len) {
+                    return CompError.DanglingArgument;
                 }
+                @field(config, field.name) = args[i + 1];
             }
         }
     }
@@ -56,6 +63,6 @@ test "string default overwritten" {
 
 test "dangling argument" {
     const TestConfig = struct { host: []const u8 = "localhost" };
-    const actual = parse(TestConfig, &.{ "--host" });
-    try std.testing.expect(std.meta.eql(actual, TestConfig{}));
+    const result = parse(TestConfig, &.{"--host"});
+    try std.testing.expectError(CompError.DanglingArgument, result);
 }
