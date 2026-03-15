@@ -1,19 +1,40 @@
 //! By convention, root.zig is the root source file when making a package.
 const std = @import("std");
-const Io = std.Io;
 
-/// This is a documentation comment to explain the `printAnotherMessage` function below.
-///
-/// Accepting an `Io.Writer` instance is a handy way to write reusable code.
-pub fn printAnotherMessage(writer: *Io.Writer) Io.Writer.Error!void {
-    try writer.print("Run `zig build test` to run the tests.\n", .{});
-}
+pub fn parse(comptime T: type, args: []const []const u8) T {
+    // Initialize the struct with zeroes/empty state
+    var config: T = undefined;
 
-pub fn parse(comptime T: type) T {
-    return T{};
+    // // 1. First, set all fields to their default values (if any exist)
+    // inline for (std.meta.fields(T)) |field| {
+    //     if (field.default_value) |default_ptr| {
+    //         const default_val: field.type = @ptrCast(@alignCast(default_ptr));
+    //         @field(config, field.name) = default_val.*;
+    //     }
+    // }
+
+    // 2. Then, override with CLI arguments
+    inline for (std.meta.fields(T)) |field| {
+        for (args, 0..) |arg, i| {
+            if (std.mem.eql(u8, arg, "--" ++ field.name)) {
+                if (i + 1 < args.len) {
+                    @field(config, field.name) = args[i + 1];
+                }
+            }
+        }
+    }
+    return config;
 }
 
 test "empty config" {
     const TestConfig = struct {};
-    try std.testing.expect(std.meta.eql(parse(TestConfig), TestConfig{}));
+    const actual = parse(TestConfig, &.{});
+    try std.testing.expect(std.meta.eql(actual, TestConfig{}));
+}
+
+test "string field" {
+    const TestConfig = struct { host: []const u8 };
+    const actual = parse(TestConfig, &.{ "--host", "aybgim.com" });
+    const expected: TestConfig = .{ .host = "aybgim.com" };
+    try std.testing.expect(std.meta.eql(actual, expected));
 }
