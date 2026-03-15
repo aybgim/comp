@@ -9,10 +9,13 @@ pub fn printAnotherMessage(writer: *Io.Writer) Io.Writer.Error!void {
     try writer.print("Run `zig build test` to run the tests.\n", .{});
 }
 
-pub fn add(a: i32, b: i32) i32 {
-    return a + b;
+
+pub fn parse(comptime T: type) T {
+    return T{};
 }
 
-test "basic add functionality" {
-    try std.testing.expect(add(3, 7) == 10);
+test "empty config" {
+    const TestConfig = struct {};
+    const t = parse(TestConfig);
+    try std.testing.expect(@TypeOf(t) == TestConfig);
 }
