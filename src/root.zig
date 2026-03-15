@@ -63,6 +63,12 @@ test "string default overwritten" {
 
 test "dangling argument" {
     const TestConfig = struct { host: []const u8 = "localhost" };
-    const result = parse(TestConfig, &.{"--host"});
-    try std.testing.expectError(CompError.DanglingArgument, result);
+    const actual = parse(TestConfig, &.{"--host"});
+    try std.testing.expectError(CompError.DanglingArgument, actual);
+}
+
+test "invalid argument" {
+    const TestConfig = struct {};
+    const actual = parse(TestConfig, &.{"--invalid"});
+    try std.testing.expect(std.meta.eql(actual, TestConfig{}));
 }
