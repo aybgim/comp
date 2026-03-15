@@ -3,7 +3,7 @@ const std = @import("std");
 
 pub const CompError = error{
     DanglingArgument,
-    UnknownFlag,
+    InvalidArgument,
     InvalidValue,
 };
 
@@ -21,15 +21,26 @@ pub fn parse(comptime T: type, args: []const []const u8) CompError!T {
     }
 
     // 2. Then, override with CLI arguments
-    inline for (std.meta.fields(T)) |field| {
-        for (args, 0..) |arg, i| {
+    var i: usize = 0;
+    while (i < args.len) : (i += 1) {
+        const arg = args[i];
+
+        // Skip values (if it's not a flag)
+        if (!std.mem.startsWith(u8, arg, "--")) continue;
+
+        var found = false;
+        // 2. Iterate over fields to see if this matches any of them
+        inline for (std.meta.fields(T)) |field| {
             if (std.mem.eql(u8, arg, "--" ++ field.name)) {
-                if (i + 1 >= args.len) {
-                    return CompError.DanglingArgument;
-                }
+                found = true;
+                if (i + 1 >= args.len) return CompError.DanglingArgument;
                 @field(config, field.name) = args[i + 1];
+                i += 1; // Skip the value in the next iteration
             }
         }
+
+        // 3. If no field matched this flag, it's an error
+        if (!found) return CompError.InvalidArgument;
     }
     return config;
 }
@@ -70,5 +81,5 @@ test "dangling argument" {
 test "invalid argument" {
     const TestConfig = struct {};
     const actual = parse(TestConfig, &.{"--invalid"});
-    try std.testing.expect(std.meta.eql(actual, TestConfig{}));
+    try std.testing.expectError(CompError.InvalidArgument, actual);
 }
