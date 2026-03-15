@@ -9,13 +9,11 @@ pub fn printAnotherMessage(writer: *Io.Writer) Io.Writer.Error!void {
     try writer.print("Run `zig build test` to run the tests.\n", .{});
 }
 
-
 pub fn parse(comptime T: type) T {
     return T{};
 }
 
 test "empty config" {
     const TestConfig = struct {};
-    const t = parse(TestConfig);
-    try std.testing.expect(@TypeOf(t) == TestConfig);
+    try std.testing.expect(std.meta.eql(parse(TestConfig), TestConfig{}));
 }
