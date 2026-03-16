@@ -80,14 +80,15 @@ fn getArgMap(comptime T: type) std.StaticStringMap(usize) {
 pub fn parse(comptime T: type, args: []const []const u8) ParseResult(T) {
     // Initialize result type
     const ResultType = ParseResult(T);
-
+    // Map of valid args to field indices
     const map = comptime getArgMap(T);
-
+    // Fields
+    const fields = std.meta.fields(T);
     // Initialize the struct with zeroes/empty state
     var config: T = undefined;
 
     // 1. First, set all fields to their default values (if any exist)
-    inline for (std.meta.fields(T)) |field| {
+    inline for (fields) |field| {
         if (field.default_value_ptr) |ptr| {
             // Cast the opaque pointer to a pointer of the field's type
             const default_val: *const field.type = @ptrCast(@alignCast(ptr));
@@ -106,7 +107,7 @@ pub fn parse(comptime T: type, args: []const []const u8) ParseResult(T) {
             }
 
             // Inline for to satisfy the compiler that field_idx is a valid field index.
-            inline for (std.meta.fields(T), 0..) |field, i| {
+            inline for (fields, 0..) |field, i| {
                 if (field_idx == i) {
                     const is_bool = @typeInfo(field.type) == .bool;
                     if (is_bool) {
