@@ -105,7 +105,7 @@ pub fn parse(comptime T: type, args: []const []const u8) ParseResult(T) {
                 return ResultType.withFailure(ParseError.AmbiguousArgument, arg);
             }
 
-            // Inline for to satisfy the compile that i is a valid field index.
+            // Inline for to satisfy the compiler that field_idx is a valid field index.
             inline for (std.meta.fields(T), 0..) |field, i| {
                 if (field_idx == i) {
                     // const is_bool = @typeInfo(field.type) == .bool;
