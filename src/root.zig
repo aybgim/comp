@@ -108,14 +108,14 @@ pub fn parse(comptime T: type, args: []const []const u8) ParseResult(T) {
             // Inline for to satisfy the compiler that field_idx is a valid field index.
             inline for (std.meta.fields(T), 0..) |field, i| {
                 if (field_idx == i) {
-                    // const is_bool = @typeInfo(field.type) == .bool;
-                    // if (is_bool) {
-                    //     @field(config, field.name) = true;
-                    // } else {
+                    const is_bool = @typeInfo(field.type) == .bool;
+                    if (is_bool) {
+                        @field(config, field.name) = true;
+                    } else {
                         if (arg_idx + 1 >= args.len) return ResultType.withFailure(ParseError.DanglingArgument, arg);
                         @field(config, field.name) = args[arg_idx + 1];
                         arg_idx += 1;
-                    // }
+                    }
                 }
             }
         } else {
@@ -185,4 +185,18 @@ test "short arg collision" {
     const result = parse(TestConfig, &.{ "-h", "aybgim.com" });
     const expected: ParseErrorContext = ParseErrorContext.init(ParseError.AmbiguousArgument, "-h");
     try std.testing.expect(std.meta.eql(result.failure, expected));
+}
+
+test "boolean arg" {
+    const TestConfig = struct { verbose: bool };
+    const result = parse(TestConfig, &.{ "-v"});
+    const expected: TestConfig = .{ .verbose = true };
+    try std.testing.expect(std.meta.eql(result.success, expected));
+}
+
+test "boolean default" {
+    const TestConfig = struct { verbose: bool = false };
+    const result = parse(TestConfig, &.{});
+    const expected: TestConfig = .{ .verbose = false };
+    try std.testing.expect(std.meta.eql(result.success, expected));
 }
