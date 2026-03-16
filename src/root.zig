@@ -35,9 +35,53 @@ pub fn ParseResult(comptime T: type) type {
     };
 }
 
+const Sentinel = std.math.maxInt(usize);
+
+fn getArgMap(comptime T: type) std.StaticStringMap(usize) {
+    const fields = std.meta.fields(T);
+    const Entry = struct { []const u8, usize };
+
+    const final_entries = comptime blk: {
+        var entries: [fields.len * 2]Entry = undefined;
+        var count: usize = 0;
+
+        for (fields, 0..) |field, i| {
+            // 1. Long flags are always unique
+            entries[count] = .{ "--" ++ field.name, i };
+            count += 1;
+
+            // 2. Short flags need checking against existing entries
+            const short_key = "-" ++ [_]u8{field.name[0]};
+            var found_idx: ?usize = null;
+
+            // Only scan for short key collisions
+            for (0..count) |j| {
+                if (std.mem.eql(u8, entries[j][0], short_key)) {
+                    found_idx = j;
+                    break;
+                }
+            }
+
+            if (found_idx) |idx| {
+                // Collision found: mark as ambiguous
+                entries[idx][1] = Sentinel;
+            } else {
+                // Unique short key: add to entries
+                entries[count] = .{ short_key, i };
+                count += 1;
+            }
+        }
+        break :blk entries[0..count].*;
+    };
+
+    return std.StaticStringMap(usize).initComptime(final_entries);
+}
+
 pub fn parse(comptime T: type, args: []const []const u8) ParseResult(T) {
     // Initialize result type
     const ResultType = ParseResult(T);
+
+    const map = comptime getArgMap(T);
 
     // Initialize the struct with zeroes/empty state
     var config: T = undefined;
@@ -52,46 +96,29 @@ pub fn parse(comptime T: type, args: []const []const u8) ParseResult(T) {
     }
 
     // 2. Then, override with CLI arguments
-    var i: usize = 0;
-    while (i < args.len) : (i += 1) {
-        const arg = args[i];
+    var arg_idx: usize = 0;
+    while (arg_idx < args.len) : (arg_idx += 1) {
+        const arg = args[arg_idx];
 
-        var found = false;
-        // Iterate over fields to see if this matches any of them
-        if (std.mem.startsWith(u8, arg, "--")) {
-            const argName = arg[2..];
-            inline for (std.meta.fields(T)) |field| {
-                if (std.mem.eql(u8, argName, field.name)) {
-                    found = true;
-                    if (i + 1 >= args.len) {
-                        return ResultType.withFailure(ParseError.DanglingArgument, arg);
-                    }
-                    @field(config, field.name) = args[i + 1];
-                    i += 1; // Skip the value in the next iteration
-                }
-            }
-        } else if (arg.len == 2 and arg[0] == '-') {
-            const argChar = arg[1];
-            var match_count: usize = 0;
-            inline for (std.meta.fields(T)) |field| {
-                if (argChar == field.name[0]) {
-                    match_count += 1;
-                    found = true;
-                    if (i + 1 >= args.len) {
-                        return ResultType.withFailure(ParseError.DanglingArgument, arg);
-                    }
-                    @field(config, field.name) = args[i + 1];
-                }
-            }
-            if (match_count > 1) {
+        if (map.get(arg)) |field_idx| {
+            if (field_idx == Sentinel) {
                 return ResultType.withFailure(ParseError.AmbiguousArgument, arg);
-            } else {
-                i += 1;
             }
-        }
 
-        // If no field matched this flag, it's an error
-        if (!found) {
+            // Inline for to satisfy the compile that i is a valid field index.
+            inline for (std.meta.fields(T), 0..) |field, i| {
+                if (field_idx == i) {
+                    // const is_bool = @typeInfo(field.type) == .bool;
+                    // if (is_bool) {
+                    //     @field(config, field.name) = true;
+                    // } else {
+                        if (arg_idx + 1 >= args.len) return ResultType.withFailure(ParseError.DanglingArgument, arg);
+                        @field(config, field.name) = args[arg_idx + 1];
+                        arg_idx += 1;
+                    // }
+                }
+            }
+        } else {
             return ResultType.withFailure(ParseError.InvalidArgument, arg);
         }
     }
