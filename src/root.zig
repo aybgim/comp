@@ -109,13 +109,35 @@ pub fn parse(comptime T: type, args: []const []const u8) ParseResult(T) {
             // Inline for to satisfy the compiler that field_idx is a valid field index.
             inline for (fields, 0..) |field, i| {
                 if (field_idx == i) {
-                    const is_bool = @typeInfo(field.type) == .bool;
-                    if (is_bool) {
-                        @field(config, field.name) = true;
-                    } else {
-                        if (arg_idx + 1 >= args.len) return ResultType.withFailure(ParseError.DanglingArgument, arg);
-                        @field(config, field.name) = args[arg_idx + 1];
-                        arg_idx += 1;
+                    const field_info = @typeInfo(field.type);
+                    switch (field_info) {
+                        .bool => {
+                            @field(config, field.name) = true;
+                        },
+                        .@"enum" => {
+                            if (arg_idx + 1 >= args.len) return ResultType.withFailure(ParseError.DanglingArgument, arg);
+                            const val_str = args[arg_idx + 1];
+                            // Convert string to enum value
+                            if (std.meta.stringToEnum(field.type, val_str)) |val| {
+                                @field(config, field.name) = val;
+                                arg_idx += 1;
+                            } else {
+                                return ResultType.withFailure(ParseError.InvalidValue, val_str);
+                            }
+                        },
+                        .pointer => |ptr_info| {
+                            // Handle []const u8
+                            if (ptr_info.size == .slice and ptr_info.child == u8) {
+                                if (arg_idx + 1 >= args.len) return ResultType.withFailure(ParseError.DanglingArgument, arg);
+                                @field(config, field.name) = args[arg_idx + 1];
+                                arg_idx += 1;
+                            } else {
+                                @compileError("Unsupported pointer type: " ++ @typeName(field.type));
+                            }
+                        },
+                        else => {
+                            @compileError("Unsupported field type: " ++ @typeName(field.type));
+                        },
                     }
                 }
             }
@@ -190,7 +212,7 @@ test "short arg collision" {
 
 test "boolean arg" {
     const TestConfig = struct { verbose: bool };
-    const result = parse(TestConfig, &.{ "-v"});
+    const result = parse(TestConfig, &.{"-v"});
     const expected: TestConfig = .{ .verbose = true };
     try std.testing.expect(std.meta.eql(result.success, expected));
 }
@@ -200,4 +222,37 @@ test "boolean default" {
     const result = parse(TestConfig, &.{});
     const expected: TestConfig = .{ .verbose = false };
     try std.testing.expect(std.meta.eql(result.success, expected));
+}
+
+test "enum default" {
+    const Format = enum {
+        long,
+        short,
+    };
+    const TestConfig = struct { format: Format = .short };
+    const result = parse(TestConfig, &.{});
+    const expected: TestConfig = .{ .format = .short };
+    try std.testing.expect(std.meta.eql(result.success, expected));
+}
+
+test "enum arg" {
+    const Format = enum {
+        long,
+        short,
+    };
+    const TestConfig = struct { format: Format = .short };
+    const result = parse(TestConfig, &.{ "--format", "long" });
+    const expected: TestConfig = .{ .format = .long };
+    try std.testing.expect(std.meta.eql(result.success, expected));
+}
+
+test "invalid enum arg" {
+    const Format = enum {
+        long,
+        short,
+    };
+    const TestConfig = struct { format: Format = .short };
+    const result = parse(TestConfig, &.{ "--format", "medium" });
+    const expected: ParseErrorContext = ParseErrorContext.init(ParseError.InvalidValue, "medium");
+    try std.testing.expect(std.meta.eql(result.failure, expected));
 }
