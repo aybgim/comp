@@ -135,6 +135,26 @@ pub fn parse(comptime T: type, args: []const []const u8) ParseResult(T) {
                                 @compileError("Unsupported pointer type: " ++ @typeName(field.type));
                             }
                         },
+                        .int => {
+                            if (arg_idx + 1 >= args.len) return ResultType.withFailure(ParseError.DanglingArgument, arg);
+                            const val_str = args[arg_idx + 1];
+                            if (std.fmt.parseInt(field.type, val_str, 10)) |val| {
+                                @field(config, field.name) = val;
+                                arg_idx += 1;
+                            } else |_| {
+                                return ResultType.withFailure(ParseError.InvalidValue, val_str);
+                            }
+                        },
+                        .float => {
+                            if (arg_idx + 1 >= args.len) return ResultType.withFailure(ParseError.DanglingArgument, arg);
+                            const val_str = args[arg_idx + 1];
+                            if (std.fmt.parseFloat(field.type, val_str)) |val| {
+                                @field(config, field.name) = val;
+                                arg_idx += 1;
+                            } else |_| {
+                                return ResultType.withFailure(ParseError.InvalidValue, val_str);
+                            }
+                        },
                         else => {
                             @compileError("Unsupported field type: " ++ @typeName(field.type));
                         },
@@ -254,5 +274,68 @@ test "invalid enum arg" {
     const TestConfig = struct { format: Format = .short };
     const result = parse(TestConfig, &.{ "--format", "medium" });
     const expected: ParseErrorContext = ParseErrorContext.init(ParseError.InvalidValue, "medium");
+    try std.testing.expect(std.meta.eql(result.failure, expected));
+}
+
+test "default int" {
+    const TestConfig = struct { num: i32 = 0 };
+    const result = parse(TestConfig, &.{});
+    const expected: TestConfig = .{ .num = 0 };
+    try std.testing.expect(std.meta.eql(result.success, expected));
+}
+
+test "default uint" {
+    const TestConfig = struct { num: u16 = 10 };
+    const result = parse(TestConfig, &.{});
+    const expected: TestConfig = .{ .num = 10 };
+    try std.testing.expect(std.meta.eql(result.success, expected));
+}
+
+test "int arg" {
+    const TestConfig = struct { num: i32 = 0 };
+    const result = parse(TestConfig, &.{ "--num", "1" });
+    const expected: TestConfig = .{ .num = 1 };
+    try std.testing.expect(std.meta.eql(result.success, expected));
+}
+
+test "invalid uint" {
+    const TestConfig = struct { num: u32 = 0 };
+    const result = parse(TestConfig, &.{ "--num", "-1" });
+    const expected: ParseErrorContext = ParseErrorContext.init(ParseError.InvalidValue, "-1");
+    try std.testing.expect(std.meta.eql(result.failure, expected));
+}
+
+test "invalid int" {
+    const TestConfig = struct { num: i32 = 0 };
+    const result = parse(TestConfig, &.{ "--num", "2.1" });
+    const expected: ParseErrorContext = ParseErrorContext.init(ParseError.InvalidValue, "2.1");
+    try std.testing.expect(std.meta.eql(result.failure, expected));
+}
+
+test "default float" {
+    const TestConfig = struct { num: f16 = 0.0 };
+    const result = parse(TestConfig, &.{});
+    const expected: TestConfig = .{ .num = 0 };
+    try std.testing.expect(std.meta.eql(result.success, expected));
+}
+
+test "float arg" {
+    const TestConfig = struct { num: f32 = 0 };
+    const result = parse(TestConfig, &.{ "--num", "1.12" });
+    const expected: TestConfig = .{ .num = 1.12 };
+    try std.testing.expect(std.meta.eql(result.success, expected));
+}
+
+test "sci notation" {
+    const TestConfig = struct { num: f32 = 0 };
+    const result = parse(TestConfig, &.{ "--num", "1e-2" });
+    const expected: TestConfig = .{ .num = 0.01 };
+    try std.testing.expect(std.meta.eql(result.success, expected));
+}
+
+test "invalid float" {
+    const TestConfig = struct { num: f32 = 0 };
+    const result = parse(TestConfig, &.{ "--num", "2.1x" });
+    const expected: ParseErrorContext = ParseErrorContext.init(ParseError.InvalidValue, "2.1x");
     try std.testing.expect(std.meta.eql(result.failure, expected));
 }
