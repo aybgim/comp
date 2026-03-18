@@ -134,7 +134,11 @@ pub fn parse(comptime T: type, args: []const []const u8) ParseResult(T) {
 fn parseValue(comptime T: type, val_str: []const u8) !T {
     const info = @typeInfo(T);
     return switch (info) {
-        .pointer => |ptr| if (ptr.size == .slice and ptr.child == u8) val_str else @compileError("Unsupported pointer type: " ++ info),
+        .pointer => |ptr| if (ptr.size == .slice and ptr.child == u8) {
+            return val_str;
+        } else {
+            @compileError("Unsupported pointer type: " ++ @typeName(T));
+        },
         .@"enum" => std.meta.stringToEnum(T, val_str) orelse error.InvalidValue,
         .int => try std.fmt.parseInt(T, val_str, 10),
         .float => try std.fmt.parseFloat(T, val_str),
