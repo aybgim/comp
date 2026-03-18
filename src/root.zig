@@ -110,54 +110,47 @@ pub fn parse(comptime T: type, args: []const []const u8) ParseResult(T) {
             inline for (fields, 0..) |field, i| {
                 if (field_idx == i) {
                     const field_info = @typeInfo(field.type);
-                    switch (field_info) {
-                        .bool => {
-                            @field(config, field.name) = true;
-                        },
-                        .@"enum" => {
-                            if (arg_idx + 1 >= args.len) return ResultType.withFailure(ParseError.DanglingArgument, arg);
-                            const val_str = args[arg_idx + 1];
-                            // Convert string to enum value
-                            if (std.meta.stringToEnum(field.type, val_str)) |val| {
-                                @field(config, field.name) = val;
-                                arg_idx += 1;
-                            } else {
-                                return ResultType.withFailure(ParseError.InvalidValue, val_str);
-                            }
-                        },
-                        .pointer => |ptr_info| {
-                            // Handle []const u8
-                            if (ptr_info.size == .slice and ptr_info.child == u8) {
-                                if (arg_idx + 1 >= args.len) return ResultType.withFailure(ParseError.DanglingArgument, arg);
-                                @field(config, field.name) = args[arg_idx + 1];
-                                arg_idx += 1;
-                            } else {
-                                @compileError("Unsupported pointer type: " ++ @typeName(field.type));
-                            }
-                        },
-                        .int => {
-                            if (arg_idx + 1 >= args.len) return ResultType.withFailure(ParseError.DanglingArgument, arg);
-                            const val_str = args[arg_idx + 1];
-                            if (std.fmt.parseInt(field.type, val_str, 10)) |val| {
-                                @field(config, field.name) = val;
-                                arg_idx += 1;
-                            } else |_| {
-                                return ResultType.withFailure(ParseError.InvalidValue, val_str);
-                            }
-                        },
-                        .float => {
-                            if (arg_idx + 1 >= args.len) return ResultType.withFailure(ParseError.DanglingArgument, arg);
-                            const val_str = args[arg_idx + 1];
-                            if (std.fmt.parseFloat(field.type, val_str)) |val| {
-                                @field(config, field.name) = val;
-                                arg_idx += 1;
-                            } else |_| {
-                                return ResultType.withFailure(ParseError.InvalidValue, val_str);
-                            }
-                        },
-                        else => {
-                            @compileError("Unsupported field type: " ++ @typeName(field.type));
-                        },
+                    if (field_info == .bool) {
+                        @field(config, field.name) = true;
+                    } else {
+                        if (arg_idx + 1 >= args.len) {
+                            return ResultType.withFailure(ParseError.DanglingArgument, arg);
+                        }
+                        const val_str = args[arg_idx + 1];
+                        switch (field_info) {
+                            .pointer => |ptr_info| {
+                                if (ptr_info.size == .slice and ptr_info.child == u8) {
+                                    @field(config, field.name) = val_str;
+                                } else {
+                                    @compileError("Unsupported pointer type: " ++ @typeName(field.type));
+                                }
+                            },
+                            .@"enum" => {
+                                if (std.meta.stringToEnum(field.type, val_str)) |val| {
+                                    @field(config, field.name) = val;
+                                } else {
+                                    return ResultType.withFailure(ParseError.InvalidValue, val_str);
+                                }
+                            },
+                            .int => {
+                                if (std.fmt.parseInt(field.type, val_str, 10)) |val| {
+                                    @field(config, field.name) = val;
+                                } else |_| {
+                                    return ResultType.withFailure(ParseError.InvalidValue, val_str);
+                                }
+                            },
+                            .float => {
+                                if (std.fmt.parseFloat(field.type, val_str)) |val| {
+                                    @field(config, field.name) = val;
+                                } else |_| {
+                                    return ResultType.withFailure(ParseError.InvalidValue, val_str);
+                                }
+                            },
+                            else => {
+                                @compileError("Unsupported field type: " ++ @typeName(field.type));
+                            },
+                        }
+                        arg_idx += 1;
                     }
                 }
             }
