@@ -152,7 +152,14 @@ fn parseValue(comptime T: type, val_str: []const u8) !T {
     };
 }
 
-const test_options = ParseOptions{ .allocator = std.testing.allocator };
+/////////////////////////////////////////////////////////////////////////////////////////////////
+// TESTS //
+const builtin = @import("builtin");
+
+pub const test_options = if (builtin.is_test)
+    ParseOptions{ .allocator = std.testing.allocator }
+else
+    @compileError("test_options is only available in test builds");
 
 test "empty config" {
     const TestConfig = struct {};
