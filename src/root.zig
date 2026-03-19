@@ -3,14 +3,10 @@ const std = @import("std");
 
 pub const ParseOptions = struct {
     allocator: std.mem.Allocator,
+    list_initial_capacity: usize = 0,
 };
 
-pub const ParseError = error{
-    DanglingArgument,
-    InvalidArgument,
-    AmbiguousArgument,
-    InvalidValue,
-};
+pub const ParseError = error{ DanglingArgument, InvalidArgument, AmbiguousArgument, InvalidValue, InternalError };
 
 pub const ParseErrorContext = struct {
     err: ParseError,
@@ -82,8 +78,6 @@ fn getArgMap(comptime T: type) std.StaticStringMap(usize) {
 }
 
 pub fn parse(comptime T: type, args: []const []const u8, options: ParseOptions) ParseResult(T) {
-    _ = options;
-
     // Initialize result type
     const ResultType = ParseResult(T);
     // Map of valid args to field indices
@@ -95,10 +89,15 @@ pub fn parse(comptime T: type, args: []const []const u8, options: ParseOptions) 
 
     // 1. First, set all fields to their default values (if any exist)
     inline for (fields) |field| {
-        if (field.default_value_ptr) |ptr| {
-            // Cast the opaque pointer to a pointer of the field's type
+        if (comptime isArrayList(field.type)) {
+            @field(config, field.name) = field.type.initCapacity(options.allocator, options.list_initial_capacity) catch {
+                return ResultType.withFailure(ParseError.InternalError, "Allocation failed");
+            };
+        } else if (field.default_value_ptr) |ptr| {
             const default_val: *const field.type = @ptrCast(@alignCast(ptr));
             @field(config, field.name) = default_val.*;
+        } else {
+            @field(config, field.name) = undefined;
         }
     }
 
@@ -116,7 +115,9 @@ pub fn parse(comptime T: type, args: []const []const u8, options: ParseOptions) 
             inline for (fields, 0..) |field, i| {
                 if (field_idx == i) {
                     const field_info = @typeInfo(field.type);
-                    if (field_info == .bool) {
+                    if (comptime isArrayList(field.type)) {
+                        //
+                    } else if (field_info == .bool) {
                         @field(config, field.name) = true;
                     } else {
                         if (arg_idx + 1 >= args.len) {
@@ -135,6 +136,19 @@ pub fn parse(comptime T: type, args: []const []const u8, options: ParseOptions) 
         }
     }
     return ResultType.withSuccess(config);
+}
+
+fn isArrayList(comptime T: type) bool {
+    const info = @typeInfo(T);
+    if (info != .@"struct") return false;
+
+    var has_items = false;
+    var has_capacity = false;
+    inline for (info.@"struct".fields) |field| {
+        if (std.mem.eql(u8, field.name, "items")) has_items = true;
+        if (std.mem.eql(u8, field.name, "capacity")) has_capacity = true;
+    }
+    return has_items and has_capacity; // and has_allocator;
 }
 
 fn parseValue(comptime T: type, val_str: []const u8) !T {
@@ -160,6 +174,8 @@ pub const test_options = if (builtin.is_test)
     ParseOptions{ .allocator = std.testing.allocator }
 else
     @compileError("test_options is only available in test builds");
+
+// const test_options = ParseOptions{ .allocator = std.testing.allocator };
 
 test "empty config" {
     const TestConfig = struct {};
@@ -331,4 +347,16 @@ test "invalid float" {
     const result = parse(TestConfig, &.{ "--num", "2.1x" }, test_options);
     const expected: ParseErrorContext = ParseErrorContext.init(ParseError.InvalidValue, "2.1x");
     try std.testing.expect(std.meta.eql(result.failure, expected));
+}
+
+test "empty list" {
+    const TestConfig = struct { names: std.ArrayList(u8) };
+
+    var result = parse(TestConfig, &.{}, test_options);
+    if (result != .success) return error.ParseFailed;
+    defer result.success.names.deinit(test_options.allocator);
+
+    try std.testing.expect(result == .success);
+    try std.testing.expectEqual(@as(usize, 0), result.success.names.items.len);
+    try std.testing.expect(result.success.names.capacity == 0);
 }
