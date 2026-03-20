@@ -78,6 +78,7 @@ fn getArgMap(comptime T: type) std.StaticStringMap(usize) {
 }
 
 pub fn parse(comptime T: type, args: []const []const u8, options: ParseOptions) ParseResult(T) {
+
     // Initialize result type
     const ResultType = ParseResult(T);
     // Map of valid args to field indices
@@ -86,6 +87,8 @@ pub fn parse(comptime T: type, args: []const []const u8, options: ParseOptions) 
     const fields = std.meta.fields(T);
     // Initialize the struct with zeroes/empty state
     var config: T = undefined;
+    // Clean up on an error
+    errdefer cleanup(config, options.allocator);
 
     // 1. First, set all fields to their default values (if any exist)
     inline for (fields) |field| {
@@ -116,7 +119,18 @@ pub fn parse(comptime T: type, args: []const []const u8, options: ParseOptions) 
                 if (field_idx == i) {
                     const field_info = @typeInfo(field.type);
                     if (comptime isArrayList(field.type)) {
-                        //
+                        if (arg_idx + 1 >= args.len) {
+                            return ResultType.withFailure(ParseError.DanglingArgument, arg);
+                        }
+                        arg_idx += 1;
+                        const val_str = args[arg_idx];
+                        const ChildType = @typeInfo(@TypeOf(@as(field.type, undefined).items)).pointer.child;
+                        const value = parseValue(ChildType, val_str) catch {
+                            return ResultType.withFailure(ParseError.InvalidValue, val_str);
+                        };
+                        @field(config, field.name).append(options.allocator, value) catch {
+                            return ResultType.withFailure(ParseError.InternalError, "Allocation failed");
+                        };
                     } else if (field_info == .bool) {
                         @field(config, field.name) = true;
                     } else {
@@ -136,6 +150,16 @@ pub fn parse(comptime T: type, args: []const []const u8, options: ParseOptions) 
         }
     }
     return ResultType.withSuccess(config);
+}
+
+fn cleanup(config: anytype, allocator: std.mem.Allocator) void {
+    const T = @TypeOf(config.*);
+    inline for (std.meta.fields(T)) |field| {
+        if (comptime isArrayList(field.type)) {
+            @field(config, field.name).deinit(allocator);
+            @field(config, field.name) = .{};
+        }
+    }
 }
 
 fn isArrayList(comptime T: type) bool {
@@ -350,7 +374,7 @@ test "invalid float" {
 }
 
 test "empty list" {
-    const TestConfig = struct { names: std.ArrayList(u8) };
+    const TestConfig = struct { names: std.ArrayList(i16) };
 
     var result = parse(TestConfig, &.{}, test_options);
     if (result != .success) return error.ParseFailed;
@@ -359,4 +383,33 @@ test "empty list" {
     try std.testing.expect(result == .success);
     try std.testing.expectEqual(@as(usize, 0), result.success.names.items.len);
     try std.testing.expect(result.success.names.capacity == 0);
+}
+
+test "string list args" {
+    const TestConfig = struct { names: std.ArrayList([]const u8) };
+
+    var result = parse(TestConfig, &.{ "--names", "a", "-n", "b" }, test_options);
+    if (result != .success) return error.TestUnexpectedFailure;
+    defer result.success.names.deinit(test_options.allocator);
+
+    try std.testing.expectEqualSlices([]const u8,&.{"a", "b"}, result.success.names.items);
+}
+
+test "int list args" {
+    const TestConfig = struct { lines: std.ArrayList(i32) };
+
+    var result = parse(TestConfig, &.{ "-l", "1", "-l", "2", "-l", "3" }, test_options);
+    if (result != .success) return error.TestUnexpectedFailure;
+    defer result.success.lines.deinit(test_options.allocator);
+
+    try std.testing.expectEqualSlices(i32,&.{1, 2, 3}, result.success.lines.items);
+}
+
+test "invalid list item" {
+    const TestConfig = struct { lines: std.ArrayList(i32) };
+
+    var result = parse(TestConfig, &.{ "-l", "1.0" }, test_options);
+
+    const expected: ParseErrorContext = ParseErrorContext.init(ParseError.InvalidValue, "1.0");
+    try std.testing.expect(std.meta.eql(result.failure, expected));
 }
