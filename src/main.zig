@@ -3,21 +3,36 @@ const comp = @import("root.zig");
 
 /// A meaningful use case: A backup utility configuration
 pub const Config = struct {
-    /// The name of the backup job
     job_name: []const u8 = "default_backup",
-
-    /// Compression level (1-9)
     compression: i32 = 5,
-
-    /// Target environment
     mode: enum { dev, prod, staging } = .dev,
-
-    /// A list of file paths to include in the backup
-    /// This uses the ArrayList reflection we built!
     include_paths: std.ArrayList([]const u8),
-
-    /// A list of specific port numbers to monitor
     monitor_ports: std.ArrayList(i32),
+};
+
+const options: comp.ParseOptions = .{
+    .arg_options = &.{
+        .{
+            .name = "job_name",
+            .help = "The name of the backup job"
+        },
+        .{
+            .name = "compression",
+            .help = "Compression level (1-9)"
+        },
+        .{
+            .name = "mode",
+            .help = "Target environment"
+        },
+        .{
+            .name = "include_paths",
+            .help = "File paths to include in the backup"
+        },
+        .{
+            .name = "monitor_ports",
+            .help = "Specific port numbers to monitor"
+        },
+    }
 };
 
 // Example CLI:
@@ -25,16 +40,17 @@ pub const Config = struct {
 pub fn main(init: std.process.Init) !void {
     const arena: std.mem.Allocator = init.arena.allocator();
     const args = try init.minimal.args.toSlice(arena);
-    const result = comp.parse(Config, args[1..], .{ .allocator = arena });
+    const result = comp.parse(Config, args[1..], options, arena);
     switch (result) {
         .success => |cfg| {
             printConfig(cfg);
         },
+        .help => |h| {
+            // Pass the function itself as a parameter!
+            h.print(std.log.info);
+        },
         .failure => |fail| {
-            std.debug.print("Parse Error: {s} for flag/value '{s}'\n", .{
-                @errorName(fail.err),
-                fail.arg
-            });
+            std.debug.print("Parse Error: {s} for flag/value '{s}'\n", .{ @errorName(fail.err), fail.arg });
         },
     }
 }

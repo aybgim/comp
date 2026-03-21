@@ -1,9 +1,12 @@
 //! By convention, root.zig is the root source file when making a package.
 const std = @import("std");
 
+const ArgOptions = struct { name: []const u8, help: []const u8 };
+
 pub const ParseOptions = struct {
-    allocator: std.mem.Allocator,
     list_initial_capacity: usize = 0,
+    arg_options: []const ArgOptions = &.{},
+    help_flags: []const []const u8 = &.{ "--help", "-h" },
 };
 
 pub const ParseError = error{ DanglingArgument, InvalidArgument, AmbiguousArgument, InvalidValue, InternalError };
@@ -20,16 +23,41 @@ pub const ParseErrorContext = struct {
     }
 };
 
-pub fn ParseResult(comptime T: type) type {
+pub fn HelpContext(comptime T: type, comptime options: ParseOptions) type {
+    return struct {
+        pub fn print(self: @This(), comptime print_fn: anytype) void {
+            _ = self;
+
+            print_fn("Usage: [options]\n", .{});
+
+            inline for (std.meta.fields(T)) |field| {
+                // Find matching metadata in our comptime options
+                const meta = comptime blk: {
+                    for (options.arg_options) |opt| {
+                        if (std.mem.eql(u8, opt.name, field.name)) {
+                            break :blk @as(?ArgOptions, opt);
+                        }
+                    }
+                    break :blk @as(?ArgOptions, null);
+                };
+                const help_text = if (meta) |m| m.help else "(No description)";
+                print_fn("  --{s:<15} {s}\n", .{ field.name, help_text });
+            }
+        }
+    };
+}
+
+pub fn ParseResult(comptime T: type, comptime options: ParseOptions) type {
     return union(enum) {
         success: T,
         failure: ParseErrorContext,
+        help: HelpContext(T, options),
 
-        pub fn withSuccess(val: T) ParseResult(T) {
+        pub fn withSuccess(val: T) ParseResult(T, options) {
             return .{ .success = val };
         }
 
-        pub fn withFailure(err: ParseError, arg: []const u8) ParseResult(T) {
+        pub fn withFailure(err: ParseError, arg: []const u8) ParseResult(T, options) {
             return .{ .failure = ParseErrorContext.init(err, arg) };
         }
     };
@@ -77,38 +105,62 @@ fn getArgMap(comptime T: type) std.StaticStringMap(usize) {
     return std.StaticStringMap(usize).initComptime(final_entries);
 }
 
-pub fn parse(comptime T: type, args: []const []const u8, options: ParseOptions) ParseResult(T) {
+pub fn parse(
+    comptime T: type,
+    args: []const []const u8,
+    comptime options: ParseOptions,
+    allocator: std.mem.Allocator,
+) ParseResult(T, options) {
+    const ResultType = ParseResult(T, options);
 
-    // Initialize result type
-    const ResultType = ParseResult(T);
-    // Map of valid args to field indices
+    // Safety check: Ensure ArgOptions don't refer to non-existent fields
+    comptime {
+        for (options.arg_options) |opt| {
+            if (!@hasField(T, opt.name)) {
+                @compileError("ArgOption specifies field '" ++ opt.name ++ "' which does not exist in " ++ @typeName(T));
+            }
+        }
+    }
+
     const map = comptime getArgMap(T);
-    // Fields
     const fields = std.meta.fields(T);
-    // Initialize the struct with zeroes/empty state
     var config: T = undefined;
-    // Clean up on an error
-    errdefer cleanup(config, options.allocator);
 
-    // 1. First, set all fields to their default values (if any exist)
     inline for (fields) |field| {
         if (comptime isArrayList(field.type)) {
-            @field(config, field.name) = field.type.initCapacity(options.allocator, options.list_initial_capacity) catch {
+            @field(config, field.name) = .{};
+        }
+    }
+
+    errdefer cleanup(&config, allocator);
+
+    // Initialize defaults
+    inline for (fields) |field| {
+        if (comptime isArrayList(field.type)) {
+            @field(config, field.name) = field.type.initCapacity(allocator, options.list_initial_capacity) catch {
                 return ResultType.withFailure(ParseError.InternalError, "Allocation failed");
             };
         } else if (field.default_value_ptr) |ptr| {
             const default_val: *const field.type = @ptrCast(@alignCast(ptr));
             @field(config, field.name) = default_val.*;
-        } else {
-            @field(config, field.name) = undefined;
         }
     }
 
-    // 2. Then, override with CLI arguments
+    // Override with CLI arguments
     var arg_idx: usize = 0;
     while (arg_idx < args.len) : (arg_idx += 1) {
         const arg = args[arg_idx];
 
+        // Help Flag Detection ---
+        inline for (options.help_flags) |h_flag| {
+            if (std.mem.eql(u8, arg, h_flag)) {
+                // If we detect help, we clean up any partial allocations
+                cleanup(&config, allocator);
+                return .help;
+            }
+        }
+
+        // Standard Flag Matching ---
         if (map.get(arg)) |field_idx| {
             if (field_idx == Sentinel) {
                 return ResultType.withFailure(ParseError.AmbiguousArgument, arg);
@@ -128,7 +180,7 @@ pub fn parse(comptime T: type, args: []const []const u8, options: ParseOptions) 
                         const value = parseValue(ChildType, val_str) catch {
                             return ResultType.withFailure(ParseError.InvalidValue, val_str);
                         };
-                        @field(config, field.name).append(options.allocator, value) catch {
+                        @field(config, field.name).append(allocator, value) catch {
                             return ResultType.withFailure(ParseError.InternalError, "Allocation failed");
                         };
                     } else if (field_info == .bool) {
@@ -195,84 +247,87 @@ fn parseValue(comptime T: type, val_str: []const u8) !T {
 const builtin = @import("builtin");
 
 pub const test_options = if (builtin.is_test)
-    ParseOptions{ .allocator = std.testing.allocator }
+    ParseOptions{}
 else
     @compileError("test_options is only available in test builds");
 
-// const test_options = ParseOptions{ .allocator = std.testing.allocator };
+const test_allocator = if (builtin.is_test)
+    std.testing.allocator
+else
+    @compileError("test_allocator is only available in test builds");
 
 test "empty config" {
     const TestConfig = struct {};
-    const result = parse(TestConfig, &.{}, test_options);
+    const result = parse(TestConfig, &.{}, test_options, test_allocator);
     try std.testing.expect(std.meta.eql(result.success, TestConfig{}));
 }
 
 test "string field" {
     const TestConfig = struct { host: []const u8 };
-    const result = parse(TestConfig, &.{ "--host", "aybgim.com" }, test_options);
+    const result = parse(TestConfig, &.{ "--host", "aybgim.com" }, test_options, test_allocator);
     const expected: TestConfig = .{ .host = "aybgim.com" };
     try std.testing.expect(std.meta.eql(result.success, expected));
 }
 
 test "string default" {
     const TestConfig = struct { host: []const u8 = "localhost" };
-    const result = parse(TestConfig, &.{}, test_options);
+    const result = parse(TestConfig, &.{}, test_options, test_allocator);
     const expected: TestConfig = .{ .host = "localhost" };
     try std.testing.expect(std.meta.eql(result.success, expected));
 }
 
 test "string default overwritten" {
     const TestConfig = struct { host: []const u8 = "localhost" };
-    const result = parse(TestConfig, &.{ "--host", "aybgim.com" }, test_options);
+    const result = parse(TestConfig, &.{ "--host", "aybgim.com" }, test_options, test_allocator);
     const expected: TestConfig = .{ .host = "aybgim.com" };
     try std.testing.expect(std.meta.eql(result.success, expected));
 }
 
 test "dangling argument" {
     const TestConfig = struct { host: []const u8 = "localhost" };
-    const result = parse(TestConfig, &.{"--host"}, test_options);
+    const result = parse(TestConfig, &.{"--host"}, test_options, test_allocator);
     const expected: ParseErrorContext = ParseErrorContext.init(ParseError.DanglingArgument, "--host");
     try std.testing.expect(std.meta.eql(result.failure, expected));
 }
 
 test "invalid argument" {
     const TestConfig = struct {};
-    const result = parse(TestConfig, &.{ "--invalid", "value" }, test_options);
+    const result = parse(TestConfig, &.{ "--invalid", "value" }, test_options, test_allocator);
     const expected: ParseErrorContext = ParseErrorContext.init(ParseError.InvalidArgument, "--invalid");
     try std.testing.expect(std.meta.eql(result.failure, expected));
 }
 
 test "short arg by default" {
-    const TestConfig = struct { host: []const u8 };
-    const result = parse(TestConfig, &.{ "-h", "aybgim.com" }, test_options);
-    const expected: TestConfig = .{ .host = "aybgim.com" };
+    const TestConfig = struct { path: []const u8 };
+    const result = parse(TestConfig, &.{ "-p", "/home" }, test_options, test_allocator);
+    const expected: TestConfig = .{ .path = "/home" };
     try std.testing.expect(std.meta.eql(result.success, expected));
 }
 
 test "invalid short arg" {
     const TestConfig = struct {};
-    const result = parse(TestConfig, &.{ "-i", "value" }, test_options);
+    const result = parse(TestConfig, &.{ "-i", "value" }, test_options, test_allocator);
     const expected: ParseErrorContext = ParseErrorContext.init(ParseError.InvalidArgument, "-i");
     try std.testing.expect(std.meta.eql(result.failure, expected));
 }
 
 test "short arg collision" {
-    const TestConfig = struct { host: []const u8, home: []const u8 };
-    const result = parse(TestConfig, &.{ "-h", "aybgim.com" }, test_options);
-    const expected: ParseErrorContext = ParseErrorContext.init(ParseError.AmbiguousArgument, "-h");
+    const TestConfig = struct { path: []const u8, port: i32 };
+    const result = parse(TestConfig, &.{ "-p", "/home" }, test_options, test_allocator);
+    const expected: ParseErrorContext = ParseErrorContext.init(ParseError.AmbiguousArgument, "-p");
     try std.testing.expect(std.meta.eql(result.failure, expected));
 }
 
 test "boolean arg" {
     const TestConfig = struct { verbose: bool };
-    const result = parse(TestConfig, &.{"-v"}, test_options);
+    const result = parse(TestConfig, &.{"-v"}, test_options, test_allocator);
     const expected: TestConfig = .{ .verbose = true };
     try std.testing.expect(std.meta.eql(result.success, expected));
 }
 
 test "boolean default" {
     const TestConfig = struct { verbose: bool = false };
-    const result = parse(TestConfig, &.{}, test_options);
+    const result = parse(TestConfig, &.{}, test_options, test_allocator);
     const expected: TestConfig = .{ .verbose = false };
     try std.testing.expect(std.meta.eql(result.success, expected));
 }
@@ -283,7 +338,7 @@ test "enum default" {
         short,
     };
     const TestConfig = struct { format: Format = .short };
-    const result = parse(TestConfig, &.{}, test_options);
+    const result = parse(TestConfig, &.{}, test_options, test_allocator);
     const expected: TestConfig = .{ .format = .short };
     try std.testing.expect(std.meta.eql(result.success, expected));
 }
@@ -294,7 +349,7 @@ test "enum arg" {
         short,
     };
     const TestConfig = struct { format: Format = .short };
-    const result = parse(TestConfig, &.{ "--format", "long" }, test_options);
+    const result = parse(TestConfig, &.{ "--format", "long" }, test_options, test_allocator);
     const expected: TestConfig = .{ .format = .long };
     try std.testing.expect(std.meta.eql(result.success, expected));
 }
@@ -305,70 +360,70 @@ test "invalid enum arg" {
         short,
     };
     const TestConfig = struct { format: Format = .short };
-    const result = parse(TestConfig, &.{ "--format", "medium" }, test_options);
+    const result = parse(TestConfig, &.{ "--format", "medium" }, test_options, test_allocator);
     const expected: ParseErrorContext = ParseErrorContext.init(ParseError.InvalidValue, "medium");
     try std.testing.expect(std.meta.eql(result.failure, expected));
 }
 
 test "default int" {
     const TestConfig = struct { num: i32 = 0 };
-    const result = parse(TestConfig, &.{}, test_options);
+    const result = parse(TestConfig, &.{}, test_options, test_allocator);
     const expected: TestConfig = .{ .num = 0 };
     try std.testing.expect(std.meta.eql(result.success, expected));
 }
 
 test "default uint" {
     const TestConfig = struct { num: u16 = 10 };
-    const result = parse(TestConfig, &.{}, test_options);
+    const result = parse(TestConfig, &.{}, test_options, test_allocator);
     const expected: TestConfig = .{ .num = 10 };
     try std.testing.expect(std.meta.eql(result.success, expected));
 }
 
 test "int arg" {
     const TestConfig = struct { num: i32 = 0 };
-    const result = parse(TestConfig, &.{ "--num", "1" }, test_options);
+    const result = parse(TestConfig, &.{ "--num", "1" }, test_options, test_allocator);
     const expected: TestConfig = .{ .num = 1 };
     try std.testing.expect(std.meta.eql(result.success, expected));
 }
 
 test "invalid uint" {
     const TestConfig = struct { num: u32 = 0 };
-    const result = parse(TestConfig, &.{ "--num", "-1" }, test_options);
+    const result = parse(TestConfig, &.{ "--num", "-1" }, test_options, test_allocator);
     const expected: ParseErrorContext = ParseErrorContext.init(ParseError.InvalidValue, "-1");
     try std.testing.expect(std.meta.eql(result.failure, expected));
 }
 
 test "invalid int" {
     const TestConfig = struct { num: i32 = 0 };
-    const result = parse(TestConfig, &.{ "--num", "2.1" }, test_options);
+    const result = parse(TestConfig, &.{ "--num", "2.1" }, test_options, test_allocator);
     const expected: ParseErrorContext = ParseErrorContext.init(ParseError.InvalidValue, "2.1");
     try std.testing.expect(std.meta.eql(result.failure, expected));
 }
 
 test "default float" {
     const TestConfig = struct { num: f16 = 0.0 };
-    const result = parse(TestConfig, &.{}, test_options);
+    const result = parse(TestConfig, &.{}, test_options, test_allocator);
     const expected: TestConfig = .{ .num = 0 };
     try std.testing.expect(std.meta.eql(result.success, expected));
 }
 
 test "float arg" {
     const TestConfig = struct { num: f32 = 0 };
-    const result = parse(TestConfig, &.{ "--num", "1.12" }, test_options);
+    const result = parse(TestConfig, &.{ "--num", "1.12" }, test_options, test_allocator);
     const expected: TestConfig = .{ .num = 1.12 };
     try std.testing.expect(std.meta.eql(result.success, expected));
 }
 
 test "sci notation" {
     const TestConfig = struct { num: f32 = 0 };
-    const result = parse(TestConfig, &.{ "--num", "1e-2" }, test_options);
+    const result = parse(TestConfig, &.{ "--num", "1e-2" }, test_options, test_allocator);
     const expected: TestConfig = .{ .num = 0.01 };
     try std.testing.expect(std.meta.eql(result.success, expected));
 }
 
 test "invalid float" {
     const TestConfig = struct { num: f32 = 0 };
-    const result = parse(TestConfig, &.{ "--num", "2.1x" }, test_options);
+    const result = parse(TestConfig, &.{ "--num", "2.1x" }, test_options, test_allocator);
     const expected: ParseErrorContext = ParseErrorContext.init(ParseError.InvalidValue, "2.1x");
     try std.testing.expect(std.meta.eql(result.failure, expected));
 }
@@ -376,9 +431,9 @@ test "invalid float" {
 test "empty list" {
     const TestConfig = struct { names: std.ArrayList(i16) };
 
-    var result = parse(TestConfig, &.{}, test_options);
+    var result = parse(TestConfig, &.{}, test_options, test_allocator);
     if (result != .success) return error.ParseFailed;
-    defer result.success.names.deinit(test_options.allocator);
+    defer result.success.names.deinit(test_allocator);
 
     try std.testing.expect(result == .success);
     try std.testing.expectEqual(@as(usize, 0), result.success.names.items.len);
@@ -388,28 +443,55 @@ test "empty list" {
 test "string list args" {
     const TestConfig = struct { names: std.ArrayList([]const u8) };
 
-    var result = parse(TestConfig, &.{ "--names", "a", "-n", "b" }, test_options);
+    var result = parse(TestConfig, &.{ "--names", "a", "-n", "b" }, test_options, test_allocator);
     if (result != .success) return error.TestUnexpectedFailure;
-    defer result.success.names.deinit(test_options.allocator);
+    defer result.success.names.deinit(test_allocator);
 
-    try std.testing.expectEqualSlices([]const u8,&.{"a", "b"}, result.success.names.items);
+    try std.testing.expectEqualSlices([]const u8, &.{ "a", "b" }, result.success.names.items);
 }
 
 test "int list args" {
     const TestConfig = struct { lines: std.ArrayList(i32) };
 
-    var result = parse(TestConfig, &.{ "-l", "1", "-l", "2", "-l", "3" }, test_options);
+    var result = parse(TestConfig, &.{ "-l", "1", "-l", "2", "-l", "3" }, test_options, test_allocator);
     if (result != .success) return error.TestUnexpectedFailure;
-    defer result.success.lines.deinit(test_options.allocator);
+    defer result.success.lines.deinit(test_allocator);
 
-    try std.testing.expectEqualSlices(i32,&.{1, 2, 3}, result.success.lines.items);
+    try std.testing.expectEqualSlices(i32, &.{ 1, 2, 3 }, result.success.lines.items);
 }
 
 test "invalid list item" {
     const TestConfig = struct { lines: std.ArrayList(i32) };
 
-    var result = parse(TestConfig, &.{ "-l", "1.0" }, test_options);
+    var result = parse(TestConfig, &.{ "-l", "1.0" }, test_options, test_allocator);
 
     const expected: ParseErrorContext = ParseErrorContext.init(ParseError.InvalidValue, "1.0");
     try std.testing.expect(std.meta.eql(result.failure, expected));
+}
+
+test "help" {
+    const TestConfig = struct {};
+    const result = parse(TestConfig, &.{"--help"}, test_options, test_allocator);
+    try std.testing.expect(std.meta.activeTag(result) == .help);
+}
+
+test "help short" {
+    const TestConfig = struct {};
+    const result = parse(TestConfig, &.{"-h"}, test_options, test_allocator);
+    try std.testing.expect(std.meta.activeTag(result) == .help);
+}
+
+test "aide" {
+    const TestConfig = struct {};
+    const options: ParseOptions = .{ .help_flags = &.{"--aide"} };
+    const result = parse(TestConfig, &.{"--aide"}, options, test_allocator);
+    try std.testing.expect(std.meta.activeTag(result) == .help);
+}
+
+test "help message" {
+    const TestConfig = struct { port: i32 };
+    const options: ParseOptions = .{ .arg_options = &.{.{ .name = "port", .help = "port number" }} };
+    const result = parse(TestConfig, &.{"-h"}, options, test_allocator);
+    try std.testing.expect(std.meta.activeTag(result) == .help);
+    result.help.print(std.log.info);
 }
