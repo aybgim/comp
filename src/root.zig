@@ -5,8 +5,16 @@ const ArgOptions = struct { name: []const u8, help: []const u8 };
 
 pub const ParseOptions = struct {
     list_initial_capacity: usize = 0,
-    arg_options: []const ArgOptions = &.{},
     help_flags: []const []const u8 = &.{ "--help", "-h" },
+    help_description: ?[]const u8 = null,
+
+    // Runtime mapping for help: "port" -> "The port to use"
+    // This allows you to load localized messages from a file at comptime.
+    help_messages: std.StaticStringMap([]const u8) = .initComptime(.{}),
+
+    // Comptime-known mapping for flags: "port" -> 'p'
+    // TODO: use these
+    short_args: std.StaticStringMap(u8) = .initComptime(.{}),
 };
 
 pub const ParseError = error{ DanglingArgument, InvalidArgument, AmbiguousArgument, InvalidValue, InternalError };
@@ -27,20 +35,12 @@ pub fn HelpContext(comptime T: type, comptime options: ParseOptions) type {
     return struct {
         pub fn print(self: @This(), comptime print_fn: anytype) void {
             _ = self;
-
+            if (options.help_description) |desc| {
+                print_fn("{s}\n\n", .{desc});
+            }
             print_fn("Usage: [options]\n", .{});
-
             inline for (std.meta.fields(T)) |field| {
-                // Find matching metadata in our comptime options
-                const meta = comptime blk: {
-                    for (options.arg_options) |opt| {
-                        if (std.mem.eql(u8, opt.name, field.name)) {
-                            break :blk @as(?ArgOptions, opt);
-                        }
-                    }
-                    break :blk @as(?ArgOptions, null);
-                };
-                const help_text = if (meta) |m| m.help else "(No description)";
+                const help_text = options.help_messages.get(field.name) orelse "(No description)";
                 print_fn("  --{s:<15} {s}\n", .{ field.name, help_text });
             }
         }
@@ -112,15 +112,6 @@ pub fn parse(
     allocator: std.mem.Allocator,
 ) ParseResult(T, options) {
     const ResultType = ParseResult(T, options);
-
-    // Safety check: Ensure ArgOptions don't refer to non-existent fields
-    comptime {
-        for (options.arg_options) |opt| {
-            if (!@hasField(T, opt.name)) {
-                @compileError("ArgOption specifies field '" ++ opt.name ++ "' which does not exist in " ++ @typeName(T));
-            }
-        }
-    }
 
     const map = comptime getArgMap(T);
     const fields = std.meta.fields(T);
@@ -490,7 +481,7 @@ test "aide" {
 
 test "help message" {
     const TestConfig = struct { port: i32 };
-    const options: ParseOptions = .{ .arg_options = &.{.{ .name = "port", .help = "port number" }} };
+    const options: ParseOptions = .{ .help_messages = .initComptime(.{.{ "port", "port number" }}) };
     const result = parse(TestConfig, &.{"-h"}, options, test_allocator);
     try std.testing.expect(std.meta.activeTag(result) == .help);
 

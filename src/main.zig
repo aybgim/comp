@@ -1,4 +1,5 @@
 const std = @import("std");
+
 const comp = @import("root.zig");
 
 /// A meaningful use case: A backup utility configuration
@@ -11,28 +12,14 @@ pub const Config = struct {
 };
 
 const options: comp.ParseOptions = .{
-    .arg_options = &.{
-        .{
-            .name = "job_name",
-            .help = "The name of the backup job"
-        },
-        .{
-            .name = "compression",
-            .help = "Compression level (1-9)"
-        },
-        .{
-            .name = "mode",
-            .help = "Target environment"
-        },
-        .{
-            .name = "include_paths",
-            .help = "File paths to include in the backup"
-        },
-        .{
-            .name = "monitor_ports",
-            .help = "Specific port numbers to monitor"
-        },
-    }
+    .help_description = "Backup utility",
+    .help_messages = .initComptime(.{
+        .{ "job_name", "The name of the backup job" },
+        .{ "compression", "Compression level (1-9)" },
+        .{ "mode", "Target environment" },
+        .{ "include_paths", "File paths to include in the backup" },
+        .{ "monitor_ports", "Specific port numbers to monitor" },
+    })
 };
 
 // Example CLI:
