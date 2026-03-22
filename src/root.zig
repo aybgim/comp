@@ -496,22 +496,22 @@ test "help message" {
 
     result.help.print(std.log.info);
 
-    var list = try std.ArrayList(u8).initCapacity(test_allocator, 5);
-    defer list.deinit(test_allocator);
+    var help_str = try std.ArrayList(u8).initCapacity(test_allocator, 5);
+    defer help_str.deinit(test_allocator);
 
-    const Bridge = struct {
+    const StringBuilder = struct {
         // A static pointer to our runtime list
         var target_list: *std.ArrayList(u8) = undefined;
 
-        pub fn print(comptime fmt: []const u8, args: anytype) void {
+        pub fn append(comptime fmt: []const u8, args: anytype) void {
             const s = std.fmt.allocPrint(test_allocator, fmt, args) catch unreachable;
             defer test_allocator.free(s);
             target_list.appendSlice(test_allocator, s) catch unreachable;
         }
     };
-    Bridge.target_list = &list;
-    result.help.print(Bridge.print);
+    StringBuilder.target_list = &help_str;
+    result.help.print(StringBuilder.append);
 
-    try std.testing.expect(std.mem.indexOf(u8, list.items, "--port") != null);
-    try std.testing.expect(std.mem.indexOf(u8, list.items, "port number") != null);
+    try std.testing.expect(std.mem.indexOf(u8, help_str.items, "--port") != null);
+    try std.testing.expect(std.mem.indexOf(u8, help_str.items, "port number") != null);
 }
