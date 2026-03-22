@@ -47,7 +47,7 @@ pub fn main(init: std.process.Init) !void {
         },
         .help => |h| {
             // Pass the function itself as a parameter!
-            h.print(std.log.info);
+            h.print(std.debug.print);
         },
         .failure => |fail| {
             std.debug.print("Parse Error: {s} for flag/value '{s}'\n", .{ @errorName(fail.err), fail.arg });
