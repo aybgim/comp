@@ -102,3 +102,8 @@ The core advantage of **Comp** is its alignment with the "Data-First" philosophy
 | **Boilerplate** | High (Redefining every field in a schema) | Minimal (Uses reflection on existing types) |
 | **Logic** | Logic is tied to the parser's DSL | Logic is tied to your own Data Model |
 | **Validation** | Manual or limited to parser features | Type-driven (Enums, Ints, Lists) |
+
+
+## License
+
+This project is licensed under the **MIT License** - see the [LICENSE](LICENSE) file for details.
