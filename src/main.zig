@@ -19,13 +19,14 @@ const options: comp.ParseOptions = .{
         .{ "mode", "Target environment" },
         .{ "include_paths", "File paths to include in the backup" },
         .{ "monitor_ports", "Specific port numbers to monitor" },
-    })
+    }),
+    .short_args = .initComptime(.{.{"job_name", 'n'}})
 };
 
 // Example CLI:
 //  --job_name "Monthly_Docs" --compression 9 --mode prod --include_paths /var/log --include_paths /home/user --monitor_ports 80 --monitor_ports 443
 pub fn main(init: std.process.Init) !void {
-    const arena: std.mem.Allocator = init.arena.allocator();
+    const arena = init.arena.allocator();
     const args = try init.minimal.args.toSlice(arena);
     const result = comp.parse(Config, args[1..], options, arena);
     switch (result) {

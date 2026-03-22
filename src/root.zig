@@ -7,13 +7,7 @@ pub const ParseOptions = struct {
     list_initial_capacity: usize = 0,
     help_flags: []const []const u8 = &.{ "--help", "-h" },
     help_description: ?[]const u8 = null,
-
-    // Runtime mapping for help: "port" -> "The port to use"
-    // This allows you to load localized messages from a file at comptime.
     help_messages: std.StaticStringMap([]const u8) = .initComptime(.{}),
-
-    // Comptime-known mapping for flags: "port" -> 'p'
-    // TODO: use these
     short_args: std.StaticStringMap(u8) = .initComptime(.{}),
 };
 
@@ -40,8 +34,9 @@ pub fn HelpContext(comptime T: type, comptime options: ParseOptions) type {
             }
             print_fn("Usage: [options]\n", .{});
             inline for (std.meta.fields(T)) |field| {
+                const short_char = options.short_args.get(field.name) orelse field.name[0];
                 const help_text = options.help_messages.get(field.name) orelse "(No description)";
-                print_fn("  --{s:<15} {s}\n", .{ field.name, help_text });
+                print_fn("  -{c}, --{s:<15} {s}\n", .{ short_char, field.name, help_text });
             }
         }
     };
@@ -65,7 +60,7 @@ pub fn ParseResult(comptime T: type, comptime options: ParseOptions) type {
 
 const Sentinel = std.math.maxInt(usize);
 
-fn getArgMap(comptime T: type) std.StaticStringMap(usize) {
+fn getArgMap(comptime T: type, comptime options: ParseOptions) std.StaticStringMap(usize) {
     const fields = std.meta.fields(T);
     const Entry = struct { []const u8, usize };
 
@@ -74,23 +69,24 @@ fn getArgMap(comptime T: type) std.StaticStringMap(usize) {
         var count: usize = 0;
 
         for (fields, 0..) |field, i| {
-            // 1. Long flags are always unique
+            // Long flags are always unique
             entries[count] = .{ "--" ++ field.name, i };
             count += 1;
 
-            // 2. Short flags need checking against existing entries
-            const short_key = "-" ++ [_]u8{field.name[0]};
-            var found_idx: ?usize = null;
+            // Short flags need checking against existing entries
+            const short_char = options.short_args.get(field.name) orelse field.name[0];
+            const short_key = "-" ++ [_]u8{short_char};
 
-            // Only scan for short key collisions
+            // Scan for short key collisions
+            var collision_idx: ?usize = null;
             for (0..count) |j| {
                 if (std.mem.eql(u8, entries[j][0], short_key)) {
-                    found_idx = j;
+                    collision_idx = j;
                     break;
                 }
             }
 
-            if (found_idx) |idx| {
+            if (collision_idx) |idx| {
                 // Collision found: mark as ambiguous
                 entries[idx][1] = Sentinel;
             } else {
@@ -99,7 +95,7 @@ fn getArgMap(comptime T: type) std.StaticStringMap(usize) {
                 count += 1;
             }
         }
-        break :blk entries[0..count].*;
+        break :blk entries[0..count];
     };
 
     return std.StaticStringMap(usize).initComptime(final_entries);
@@ -113,7 +109,7 @@ pub fn parse(
 ) ParseResult(T, options) {
     const ResultType = ParseResult(T, options);
 
-    const map = comptime getArgMap(T);
+    const map = comptime getArgMap(T, options);
     const fields = std.meta.fields(T);
     var config: T = undefined;
 
@@ -307,6 +303,14 @@ test "short arg collision" {
     const result = parse(TestConfig, &.{ "-p", "/home" }, test_options, test_allocator);
     const expected: ParseErrorContext = ParseErrorContext.init(ParseError.AmbiguousArgument, "-p");
     try std.testing.expect(std.meta.eql(result.failure, expected));
+}
+
+test "short arg in options" {
+    const TestConfig = struct { job_name: []const u8 };
+    const options: ParseOptions = .{ .short_args = .initComptime(.{.{ "job_name", 'n' }}) };
+    const result = parse(TestConfig, &.{ "-n", "job" }, options, test_allocator);
+    const expected: TestConfig = .{ .job_name = "job" };
+    try std.testing.expect(std.meta.eql(result.success, expected));
 }
 
 test "boolean arg" {
