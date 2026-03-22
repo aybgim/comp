@@ -494,4 +494,23 @@ test "help message" {
     const result = parse(TestConfig, &.{"-h"}, options, test_allocator);
     try std.testing.expect(std.meta.activeTag(result) == .help);
     result.help.print(std.log.info);
+
+    var list = try std.ArrayList([] const u8).initCapacity(test_allocator, 5);
+    defer list.deinit(test_allocator);
+
+    const Bridge = struct {
+        // A static pointer to our runtime list
+        var target_list: *std.ArrayList([] const u8) = undefined;
+
+        pub fn print(comptime fmt: []const u8, args: anytype) void {
+            const s = std.fmt.allocPrint(test_allocator, fmt, args) catch unreachable;
+            defer test_allocator.free(s);
+            target_list.append(test_allocator, s) catch unreachable;
+        }
+    };
+    Bridge.target_list = &list;
+    result.help.print(Bridge.print);
+
+    // try std.testing.expect(std.mem.indexOf(u8, list.items, "--port") != null);
+    // try std.testing.expect(std.mem.indexOf(u8, list.items, "the port") != null);
 }
